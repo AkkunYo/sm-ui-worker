@@ -12,7 +12,8 @@
     "build:agent": "bash scripts/build-agent.sh",
     "build": "node scripts/prepare-deploy.js && npm run build:web",
     "deploy": "npm run build && node scripts/validate-deploy-config.js && wrangler deploy --config .wrangler.generated.jsonc",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "test:installer": "node --test tests/installer.test.mjs"
   },
   "keywords": [
     "sing-box",

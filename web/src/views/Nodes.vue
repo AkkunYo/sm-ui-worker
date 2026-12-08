@@ -365,7 +365,7 @@
     <!-- 2. Deploy Instructions Modal -->
     <Teleport to="body">
       <div v-if="showInstructionModal" @click.self="showInstructionModal = false" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div class="flex items-center justify-between">
           <div>
             <div class="flex items-center space-x-2">
@@ -374,7 +374,7 @@
                 {{ activeInstructionNode?.name || '新主机' }}
               </span>
             </div>
-            <p class="text-xs text-slate-400 mt-0.5">在目标 VPS 执行以下命令，容器启动后自动长连接入</p>
+            <p class="text-xs text-slate-400 mt-0.5">选择部署方式后复制命令，在目标 VPS 执行即可自动安装并接入总控</p>
           </div>
           <button @click="showInstructionModal = false" class="text-slate-400 hover:text-white">
             <X class="w-5 h-5" />
@@ -384,20 +384,21 @@
         <!-- Master Endpoint Config in Modal -->
         <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
           <div class="flex items-center justify-between">
-            <span class="font-semibold text-slate-300">Master 接入公网地址：</span>
+            <label for="install-master-host" class="font-semibold text-slate-300">总控地址</label>
             <div class="flex items-center space-x-3">
               <label class="flex items-center space-x-1 text-slate-300 cursor-pointer">
-                <input type="radio" value="wss" v-model="joinScheme" class="accent-emerald-500" />
-                <span>WSS (TLS)</span>
+                <input type="radio" value="https" v-model="masterScheme" class="accent-emerald-500" />
+                <span>HTTPS</span>
               </label>
               <label class="flex items-center space-x-1 text-slate-300 cursor-pointer">
-                <input type="radio" value="ws" v-model="joinScheme" class="accent-emerald-500" />
-                <span>WS (明文)</span>
+                <input type="radio" value="http" v-model="masterScheme" class="accent-emerald-500" />
+                <span>HTTP</span>
               </label>
             </div>
           </div>
           <div class="flex items-center space-x-2">
             <input
+              id="install-master-host"
               v-model="customMasterHost"
               type="text"
               class="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
@@ -415,32 +416,13 @@
           </div>
         </div>
 
-        <!-- Pinned Permanent WSS (JOIN_URL) -->
-        <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5">
-          <div class="flex justify-between items-center text-xs">
-            <span class="text-slate-400 font-medium">专属 WSS 接入链接：</span>
-            <button
-              @click="copyCommand(activeJoinURL, 'join_url')"
-              class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition flex items-center space-x-1"
-            >
-              <Check v-if="copiedTab === 'join_url'" class="w-3.5 h-3.5 text-emerald-400" />
-              <Copy v-else class="w-3.5 h-3.5" />
-              <span>{{ copiedTab === 'join_url' ? '已复制' : '复制链接' }}</span>
-            </button>
-          </div>
-          <input
-            type="text"
-            readonly
-            :value="activeJoinURL"
-            class="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-xs text-emerald-400 focus:outline-none select-all font-medium"
-          />
-        </div>
-
         <!-- Mode Tabs -->
-        <div class="flex space-x-2 border-b border-slate-800 pb-2">
+        <div role="tablist" aria-label="部署方式" class="flex space-x-2 border-b border-slate-800 pb-2">
           <button
             v-for="tab in tabs"
             :key="tab.id"
+            role="tab"
+            :aria-selected="activeTab === tab.id"
             @click="activeTab = tab.id"
             class="px-3 py-1 rounded-lg text-xs font-medium transition"
             :class="activeTab === tab.id ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'"
@@ -449,52 +431,22 @@
           </button>
         </div>
 
-        <!-- Tab 1: Docker Run -->
-        <div v-if="activeTab === 'docker'" class="space-y-2">
-          <div class="flex justify-between items-center text-xs text-slate-400">
-            <span>在目标 VPS 终端直接执行（推荐）：</span>
+        <div class="space-y-2">
+          <div class="flex justify-between items-center gap-3 text-xs text-slate-400">
+            <span>{{ tabs.find(tab => tab.id === activeTab)?.description }}</span>
             <button
-              @click="copyCommand(dockerRunCommand, 'docker')"
-              class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition flex items-center space-x-1"
+              @click="copyCommand(installCommand, activeTab)"
+              :disabled="Boolean(installError)"
+              class="shrink-0 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition flex items-center space-x-1 disabled:opacity-50"
             >
-              <Check v-if="copiedTab === 'docker'" class="w-3.5 h-3.5 text-emerald-400" />
+              <Check v-if="copiedTab === activeTab" class="w-3.5 h-3.5 text-emerald-400" />
               <Copy v-else class="w-3.5 h-3.5" />
-              <span>{{ copiedTab === 'docker' ? '已复制' : '复制命令' }}</span>
+              <span>{{ copiedTab === activeTab ? '已复制' : '复制命令' }}</span>
             </button>
           </div>
-          <pre class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-emerald-300 overflow-x-auto whitespace-pre-wrap leading-relaxed">{{ dockerRunCommand }}</pre>
-        </div>
-
-        <!-- Tab 2: Docker Compose -->
-        <div v-if="activeTab === 'compose'" class="space-y-2">
-          <div class="flex justify-between items-center text-xs text-slate-400">
-            <span>创建 docker-compose.yml 并执行 docker compose up -d：</span>
-            <button
-              @click="copyCommand(dockerComposeSnippet, 'compose')"
-              class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition flex items-center space-x-1"
-            >
-              <Check v-if="copiedTab === 'compose'" class="w-3.5 h-3.5 text-emerald-400" />
-              <Copy v-else class="w-3.5 h-3.5" />
-              <span>{{ copiedTab === 'compose' ? '已复制' : '复制代码' }}</span>
-            </button>
-          </div>
-          <pre class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 overflow-x-auto whitespace-pre-wrap leading-relaxed">{{ dockerComposeSnippet }}</pre>
-        </div>
-
-        <!-- Tab 3: Shell Script -->
-        <div v-if="activeTab === 'shell'" class="space-y-2">
-          <div class="flex justify-between items-center text-xs text-slate-400">
-            <span>单行一键 Shell 安装脚本：</span>
-            <button
-              @click="copyCommand(shellCommand, 'shell')"
-              class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition flex items-center space-x-1"
-            >
-              <Check v-if="copiedTab === 'shell'" class="w-3.5 h-3.5 text-emerald-400" />
-              <Copy v-else class="w-3.5 h-3.5" />
-              <span>{{ copiedTab === 'shell' ? '已复制' : '复制命令' }}</span>
-            </button>
-          </div>
-          <pre class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 overflow-x-auto whitespace-pre-wrap leading-relaxed">{{ shellCommand }}</pre>
+          <p v-if="installError" role="alert" class="text-xs text-rose-400">{{ installError }}</p>
+          <pre v-else class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-emerald-300 max-h-64 overflow-auto whitespace-pre-wrap leading-relaxed">{{ installCommand }}</pre>
+          <p class="text-xs text-slate-500">支持 Linux amd64 / arm64。使用 root 或具备 sudo 权限的账号执行，自动安装依赖、设置开机启动并检查配置是否生效。</p>
         </div>
 
         <div class="flex justify-end pt-2">
@@ -654,10 +606,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Plus, Trash2, X, Copy, Terminal, Check, Sliders, Power, Eye, EyeOff, Users, ChevronDown } from 'lucide-vue-next'
 import { request, getUser } from '../api'
 import { appVersion } from '../router'
+import { buildInstallCommand } from '../install-command'
 import PageSkeleton from '../components/PageSkeleton.vue'
 import { usePageRead } from '../composables/usePageRead'
 const readPage = usePageRead()
@@ -675,7 +628,7 @@ let nodeRevision = 0
 const showAddModal = ref(false)
 const showInstructionModal = ref(false)
 const activeInstructionNode = ref(null)
-const joinScheme = ref('ws')
+const masterScheme = ref('https')
 const customMasterHost = ref('')
 const detectedMasterHost = ref('')
 const activeTab = ref('docker')
@@ -683,16 +636,10 @@ const copiedTab = ref('')
 const hideAddresses = ref(false)
 const togglingId = ref(null)
 
-const activeJoinURL = computed(() => {
-  const token = activeInstructionNode.value?.token || ''
-  const host = customMasterHost.value.trim() || 'your-master-ip:3000'
-  return `${joinScheme.value}://${token}@${host}`
-})
-
 const tabs = [
-  { id: 'docker', name: 'Docker 一键命令' },
-  { id: 'compose', name: 'Docker Compose' },
-  { id: 'shell', name: 'Shell 脚本' },
+  { id: 'docker', name: 'Docker', description: '自动安装 Docker 并启动节点容器' },
+  { id: 'compose', name: 'Docker Compose', description: '自动安装 Docker 和 Compose，生成配置并启动节点' },
+  { id: 'binary', name: '二进制', description: '安装节点二进制，由 systemd 管理服务' },
 ]
 
 const availableTemplates = ref([])
@@ -730,43 +677,23 @@ const addForm = reactive({
   template_ids: []
 })
 
-const dockerRunCommand = computed(() => {
-  const masterUrl = `${window.location.protocol}//${customMasterHost.value.trim() || window.location.host}`
-  const token = activeInstructionNode.value?.token || ''
-  return `docker run -d \\
-  --name sm-node \\
-  --restart always \\
-  --net host \\
-  -v ./data:/var/lib/sm-ui \\
-  -e MASTER_URL="${masterUrl}" \\
-  -e NODE_TOKEN="${token}" \\
-  ghcr.io/akkunyo/sm-node:${appVersion.value}`
+const installation = computed(() => {
+  try {
+    return { command: buildInstallCommand({
+      origin: window.location.origin,
+      scheme: masterScheme.value,
+      host: customMasterHost.value,
+      token: activeInstructionNode.value?.token || '',
+      version: appVersion.value,
+      mode: activeTab.value
+    }), error: '' }
+  } catch (error) {
+    return { command: '', error: error.message }
+  }
 })
-
-const dockerComposeSnippet = computed(() => {
-  const masterUrl = `${window.location.protocol}//${customMasterHost.value.trim() || window.location.host}`
-  const token = activeInstructionNode.value?.token || ''
-  return `services:
-  sm-node:
-    image: ghcr.io/akkunyo/sm-node:${appVersion.value}
-    container_name: sm-node
-    restart: always
-    network_mode: "host"
-    environment:
-      - MASTER_URL=${masterUrl}
-      - NODE_TOKEN=${token}
-    volumes:
-      - ./data:/var/lib/sm-ui`
-})
-
-const shellCommand = computed(() => {
-  const masterUrl = `${window.location.protocol}//${customMasterHost.value.trim() || window.location.host}`
-  const token = activeInstructionNode.value?.token || ''
-  return `curl -fsSL https://raw.githubusercontent.com/AkkunYo/sm-ui-worker/main/scripts/install.sh | \\
-  MASTER_URL="${masterUrl}" \\
-  NODE_TOKEN="${token}" \\
-  bash`
-})
+const installCommand = computed(() => installation.value.command)
+const installError = computed(() => installation.value.error)
+watch(installCommand, () => { copiedTab.value = '' })
 
 async function toggleNodePower(node) {
   togglingId.value = node.id
@@ -808,7 +735,7 @@ function openAddModal() {
 function openInstructionModal(node) {
   activeInstructionNode.value = node
   const master = nodes.value.find(n => n.is_local)
-  joinScheme.value = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  masterScheme.value = window.location.protocol === 'https:' ? 'https' : 'http'
   let bestHost = window.location.host
   if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
     if (master && master.server_ip && master.server_ip !== '127.0.0.1' && master.server_ip !== 'localhost') {

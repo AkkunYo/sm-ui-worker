@@ -347,6 +347,9 @@ test('host forms attach master templates through the multi-select and send templ
   await page.getByRole('button', { name: '生成一键纳管指令' }).click()
   await expect(page.getByRole('heading', { name: '主机专属部署指令' })).toBeVisible()
 
+  await expect(page.locator('pre')).toContainText("--token 'node-token-3'")
+  await expect(page.locator('pre')).toContainText("--mode 'docker'")
+
   expect(writes).toEqual([
     { method: 'PUT', body: { name: 'Master Demo', server_ip: '192.0.2.1', template_ids: [1] } },
     { method: 'POST', body: { owner_id: tenant.id, name: 'new-host', server_ip: '', template_ids: [1, 2, 4] } }
@@ -393,22 +396,39 @@ test('the host template dropdown can be operated with the keyboard alone', async
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].template_ids).toEqual([2])
 })
-test('install instructions pin docker to the controller version and let the shell script install the latest', async ({ page }) => {
+test('all installation modes pass the selected options to the controller installer', async ({ page }) => {
   await mockAPI(page, { version: `v${VERSION}` })
   await page.goto('/#/nodes')
   await page.getByRole('row').filter({ hasText: 'Master Demo' }).getByRole('button', { name: '查看部署命令' }).click()
   await expect(page.getByRole('heading', { name: '主机专属部署指令' })).toBeVisible()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.copiedInstaller = text }
+    } })
+  })
   const command = page.locator('pre')
-  // Image tags carry no "v" (sm-node:1.14.3-1); git tags and releases do.
-  await expect(command).toContainText(`ghcr.io/akkunyo/sm-node:${VERSION}`)
-  await expect(command).not.toContainText('sm-node:v')
-  await expect(command).not.toContainText(':latest')
-  await page.getByRole('button', { name: 'Docker Compose' }).click()
-  await expect(command).toContainText(`image: ghcr.io/akkunyo/sm-node:${VERSION}`)
-  await page.getByRole('button', { name: 'Shell 脚本' }).click()
-  await expect(command).toContainText('scripts/install.sh')
-  await expect(command).toContainText('NODE_TOKEN="node-token-1"')
-  await expect(command).not.toContainText('SM_NODE_VERSION')
+  for (const [label, mode] of [['Docker', 'docker'], ['Docker Compose', 'compose'], ['二进制', 'binary']]) {
+    await page.getByRole('tab', { name: label, exact: true }).click()
+    await expect(command).toContainText(`/install.sh`)
+    await expect(command).toContainText(`--mode '${mode}'`)
+    await expect(command).toContainText(`--version '${VERSION}'`)
+    await expect(command).toContainText(`--token 'node-token-1'`)
+    await page.getByRole('button', { name: '复制命令' }).click()
+    await expect(page.getByRole('button', { name: '已复制' })).toBeVisible()
+    expect(await page.evaluate(() => window.copiedInstaller)).toBe(await command.textContent())
+  }
+  await page.getByLabel('HTTPS', { exact: true }).check()
+  await page.getByLabel('总控地址').fill('panel.example.com:8443')
+  await expect(command).toContainText(`--master-url 'https://panel.example.com:8443'`)
+  await page.getByLabel('总控地址').fill('invalid host')
+  await expect(page.getByRole('button', { name: '复制命令' })).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('总控地址')
+})
+
+test('the published installer is a shell script served without a session', async ({ request }) => {
+  const response = await request.get('/install.sh')
+  expect(response.ok()).toBe(true)
+  expect(await response.text()).toMatch(/^#!\/bin\/sh/)
 })
 
 test('templates page keeps the API order, badges default templates and edits Hysteria 2 bandwidth from the API', async ({ page }) => {

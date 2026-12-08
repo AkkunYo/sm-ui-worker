@@ -75,34 +75,40 @@ D1_DATABASE_ID=<你的 database_id> npm run deploy
 
 ## 🖥️ VPS 边缘节点接入 (Worker Nodes)
 
-在控制台打开「节点主机 (Hosts)」-> 点击右上角「添加接入主机」，即可获得专属安装指令。
+1. 准备 Linux VPS，在云安全组放行 SSH 端口和准备挂载的协议端口。
+2. 在总控打开「节点主机 → 添加接入主机」，填写节点名称、公网 IP，选择所属租户和协议模板。
+3. 点击「生成一键纳管指令」，选择 **Docker / Docker Compose / 二进制**，再点击「复制命令」。
+4. 使用 root 或具备 sudo 权限的账号登录 VPS，粘贴整段命令执行一次。
+5. 脚本提示安装完成后，等待约 30 秒，在总控确认节点在线、配置已应用，再刷新客户端订阅。
 
-### 方式一：Docker 一键接入 (推荐)
+命令自动传递部署方式、总控地址、节点凭据和总控当前版本，安装脚本由当前总控的 `/install.sh` 提供。
 
-在目标 VPS 终端执行：
-```bash
-docker run -d \
-  --name sm-node \
-  --restart always \
-  --net host \
-  -v ./data:/var/lib/sm-ui \
-  -e MASTER_URL="https://sm-ui-worker.yourname.workers.dev" \
-  -e NODE_TOKEN="<你的主机HostIdToken>" \
-  ghcr.io/akkunyo/sm-node:<总控版本，如 1.14.3-1>
+脚本支持 Linux amd64/arm64，自动补齐下载工具及运行依赖。Docker/Compose 模式自动安装引擎和插件，二进制模式需要运行中的 systemd，由脚本创建服务。二进制和 Compose 插件下载后验证 SHA256。启动后等待 sing-box 应用总控配置，失败会返回非零退出码。
+
+| 部署方式 | 持久化数据 | 管理方式 |
+| --- | --- | --- |
+| Docker | `/opt/sm-node/data` | `docker logs --tail 100 sm-node` |
+| Docker Compose | `/opt/sm-node/data` | `docker compose -p sm-node -f /opt/sm-node/compose.yaml logs` |
+| 二进制 | `/var/lib/sm-ui` | `journalctl -u sm-node -f` |
+
+容器启用 host 网络、开机自启动和 `10m × 3` 日志轮转。Compose 文件保存至 `/opt/sm-node/compose.yaml`，凭据环境文件仅 root 可读。服务器需要能访问总控和 GitHub/GHCR，云安全组需要放行所选协议的端口。
+
+相同命令可重复执行以恢复未完成的安装。检测到已有节点采用不同凭据、版本或部署方式时，会提示使用原部署方式管理。
+
+已下载脚本时，也可直接传参执行。
+
+```sh
+sh install.sh --mode compose \
+  --master-url 'https://smui.example.com' \
+  --token '<节点凭据>' \
+  --version '1.14.3-2'
 ```
 
-> 推荐直接在面板「节点 → 安装」里复制命令，版本号会自动填成总控当前版本。镜像标签不带 `v`（如 `sm-node:1.14.3-1`），Git tag 与 Release 带 `v`（如 `v1.14.3-1`）。
+旧的 `MASTER_URL=... NODE_TOKEN=... bash install.sh` 用法继续支持，默认采用二进制方式。通过 `SM_NODE_VERSION` 固定版本，省略时解析 GitHub 最新 release。
 
-### 方式二：原生 Systemd 服务安装 (免 Docker)
+安装流程回归测试可执行 `npm run test:installer`，需要本机 Docker。测试在独立容器中运行安装脚本，并模拟包管理器、Docker、systemd 和下载服务。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/AkkunYo/sm-ui-worker/main/scripts/install.sh | \
-  MASTER_URL="https://sm-ui-worker.yourname.workers.dev" \
-  NODE_TOKEN="<你的主机HostIdToken>" \
-  bash
-```
-
-默认安装最新版本。如需指定版本，在 `bash` 前加上 `SM_NODE_VERSION="v1.14.3-1"`（带不带 `v` 均可）。
+2026-12-08 已在 Ubuntu 26.04（amd64）VPS 上完成二进制、Docker、Compose 三种方式的真机安装及重复执行验收。每种方式均通过 VLESS、Hysteria 2 的外部 HTTPS 连通测试。
 
 `sm-node` 是单个二进制，已内置对应版本的 sing-box 核心（版本号前段即 sing-box 版本），启动后自动释放核心并连上总控，面板中对应主机即显示在线。
 
