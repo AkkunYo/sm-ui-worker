@@ -83,6 +83,18 @@ test('multiple traffic batches are settled atomically and all IDs returned in ac
   assert.equal((await row('SELECT used_up_bytes FROM users WHERE id=2')).used_up_bytes, 75);
   assert.equal((await row('SELECT used_down_bytes FROM nodes WHERE id=1')).used_down_bytes, 75);
 });
+test('traffic distribution excludes revoked nodes for admins and tenants but keeps disabled nodes', async () => {
+  await sql("INSERT INTO nodes(id,owner_id,name,server_ip,token,status,desired_state,used_up_bytes,used_down_bytes) VALUES(2,2,'disabled-node','192.0.2.2','node-2','disabled','disabled',30,40)");
+  await sql("INSERT INTO nodes(id,owner_id,name,server_ip,token,status,desired_state,used_up_bytes,used_down_bytes) VALUES(3,2,'deleted-node#revoked#12345678','','node-3','disabled','revoked',50,60)");
+
+  const adminTraffic = await (await request('/api/v1/traffic', undefined, 1, 'GET')).json();
+  assert.deepEqual(adminTraffic.hosts.map(host => host.name).sort(), ['disabled-node', 'original']);
+  assert.equal(adminTraffic.total.uplink, 30);
+  assert.equal(adminTraffic.total.downlink, 40);
+
+  const tenantTraffic = await (await request('/api/v1/traffic', undefined, 2, 'GET')).json();
+  assert.deepEqual(tenantTraffic.hosts.map(host => host.name).sort(), ['disabled-node', 'original']);
+});
 test('an unrelated admin edit does not reload a node whose own config is unchanged', async () => {
   const first=await (await sync()).json();
   const acked=await (await sync({applied_config_hash:first.config_hash})).json();
