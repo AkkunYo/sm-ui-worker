@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 
 const configPath = '.wrangler.generated.jsonc';
 const content = fs.readFileSync(configPath, 'utf8');
@@ -10,23 +9,16 @@ if (!databaseId || databaseId === 'placeholder-d1-database-id') {
 }
 console.log(`[validate-deploy-config] Using D1 database ${databaseId}`);
 
-// One-time release gate for the production Workers Builds deployment.
-if (process.env.WORKERS_CI === '1' && process.env.WORKERS_CI_BRANCH === 'main' &&
-    createHash('sha256').update(databaseId).digest('hex') === '4eef2e5bbb455f25e9c10a6dcfb65d269705277cba0779362fec033068605596') {
-  const wrangler = 'node_modules/.bin/wrangler';
-  const target = ['sm-ui-db', '--config', configPath, '--remote'];
-  const query = sql => JSON.parse(execFileSync(wrangler, [
-    'd1', 'execute', ...target, '--json', '--command', sql
-  ], { encoding: 'utf8' }))[0].results;
-  const migration = '0010_node_tcp_congestion_control.sql';
-  const applied = new Set(query('SELECT name FROM d1_migrations').map(row => row.name));
-  const pending = fs.readdirSync('migrations').filter(name => name.endsWith('.sql') && !applied.has(name));
-  if (pending.length === 1 && pending[0] === migration && applied.size === 9) {
-    execFileSync(wrangler, ['d1', 'migrations', 'apply', ...target], { stdio: 'inherit' });
-  }
-  if (query("SELECT name FROM d1_migrations WHERE name = '0010_node_tcp_congestion_control.sql'").length !== 1) {
-    throw new Error('Expected only migration 0010 to be pending.');
-  }
-  query('SELECT tcp_congestion_control FROM nodes LIMIT 0');
-  console.log('Verified D1 migration 0010.');
-}
+// One-time post-release smoke test. No node credentials or addresses in build logs.
+const sql = `
+  SELECT count(*) AS healthy
+  FROM nodes WHERE desired_state='active' AND status='online'
+    AND agent_version='1.14.3-4' AND tcp_congestion_control='bbr'
+    AND applied_config_hash=desired_config_hash AND last_apply_error=''
+    AND datetime(last_heartbeat_at) >= datetime('now','-90 seconds')
+    AND EXISTS (SELECT 1 FROM d1_migrations WHERE name='0010_node_tcp_congestion_control.sql')
+`;
+const result = JSON.parse(execFileSync('node_modules/.bin/wrangler', [
+  'd1', 'execute', 'sm-ui-db', '--config', configPath, '--remote', '--json', '--command', sql
+], { encoding: 'utf8' }));
+if (result[0].results[0].healthy !== 4) throw new Error('Four healthy upgraded BBR nodes expected.');
