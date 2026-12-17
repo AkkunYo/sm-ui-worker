@@ -9,7 +9,7 @@ info() { printf '[sm-node] %s\n' "$*"; }
 
 usage() {
   cat <<'HELP'
-用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-3
+用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-4
 
 自动检测 Linux amd64/arm64、安装依赖、设置自启动并等待节点配置生效。
 纳管成功后，内核支持时自动开启并持久化宿主机 TCP BBR，否则跳过。
@@ -164,7 +164,9 @@ install_binary() {
   fetch "$release_url/sha256sums.txt" "$work/sha256sums.txt"
   verify_checksum "$work/$asset" "$(awk -v name="$asset" '$2 == name {print $1}' "$work/sha256sums.txt")"
   tar -xzf "$work/$asset" -C "$work" sm-node
-  [ -f "$work/sm-node" ] && [ ! -L "$work/sm-node" ] || fail '发布包中缺少 sm-node 可执行文件。'
+  if [ ! -f "$work/sm-node" ] || [ -L "$work/sm-node" ]; then
+    fail '发布包中缺少 sm-node 可执行文件。'
+  fi
   chmod 0755 "$work/sm-node"
   "$work/sm-node" -version | grep -Fq "sm-node version $version (" || fail '下载的 sm-node 版本与请求版本不一致。'
   install -d -m 0700 "$data_dir"
@@ -301,7 +303,9 @@ main() {
     case "$1" in
       -h|--help) usage; return ;;
       --mode|--master-url|--token|--version)
-        [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 缺少参数值。"
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+          fail "$1 缺少参数值。"
+        fi
         case "$1" in
           --mode) mode=$2 ;;
           --master-url) master=$2 ;;
@@ -320,7 +324,7 @@ main() {
   case "$token" in ''|*[!a-zA-Z0-9_-]*) fail '缺少或无效的 NODE_TOKEN / --token。' ;; esac
   version=${version#v}
   if [ -n "$version" ]; then
-    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-3（可带 v 前缀）。'
+    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-4（可带 v 前缀）。'
   fi
   [ "$(uname -s)" = Linux ] || fail '安装脚本仅支持 Linux。'
   case "$(uname -m)" in

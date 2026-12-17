@@ -113,7 +113,7 @@ D1_DATABASE_ID=<你的 database_id> npm run deploy
 sh install.sh --mode compose \
   --master-url 'https://smui.example.com' \
   --token '<节点凭据>' \
-  --version '1.14.3-3'
+  --version '1.14.3-4'
 ```
 
 旧的 `MASTER_URL=... NODE_TOKEN=... bash install.sh` 用法继续支持，默认采用二进制方式。通过 `SM_NODE_VERSION` 固定版本，省略时解析 GitHub 最新 release。
