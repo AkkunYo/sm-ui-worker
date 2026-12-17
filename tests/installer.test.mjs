@@ -5,6 +5,9 @@ import { resolve } from 'node:path';
 import { parse } from 'yaml';
 
 const image = 'sm-node-installer-test:local';
+const bbrSysctl = '/etc/sysctl.d/99-sm-node-bbr.conf';
+const bbrModule = '/etc/modules-load.d/sm-node-bbr.conf';
+const bbrSetting = 'net.ipv4.tcp_congestion_control = bbr\n';
 before(() => {
   const result = spawnSync('docker', ['build', '-t', image, 'tests/installer'], { encoding: 'utf8', timeout: 300000 });
   assert.equal(result.status, 0, result.stderr);
@@ -23,8 +26,14 @@ function install(mode, env = {}, args = []) {
 
 for (const mode of ['docker', 'compose', 'binary']) {
   test(`${mode}: installs and retries without duplicating the node`, () => {
-    const result = install(mode, { REPEATS: 2 });
+    const result = install(mode, { REPEATS: 2, BBR: 'module' });
     assert.deepEqual(result.outcomes, [0, 0], result.output);
+    assert.equal(result.algorithm, 'bbr');
+    assert.deepEqual(result.files[bbrSysctl], { mode: '0o644', content: bbrSetting });
+    assert.deepEqual(result.files[bbrModule], { mode: '0o644', content: 'tcp_bbr\n' });
+    assert.equal(result.calls.filter(c => c[0] === 'modprobe').length, 1);
+    assert.equal(result.calls.filter(c => c[0] === 'sysctl' && c[1] === '-w').length, 1);
+    assert.equal(result.output.match(/TCP BBR 已开启/g)?.length, 2);
     assert.match(result.output, /sing-box 已应用总控配置/);
     assert.ok(!result.output.split('RESULT=')[0].includes('test-node-token'));
     if (mode === 'binary') {
@@ -47,8 +56,42 @@ for (const mode of ['docker', 'compose', 'binary']) {
     const result = install(mode, { NO_STATE: 1 });
     assert.notEqual(result.status, 0);
     assert.match(result.output, /纳管未完成/);
+    assert.ok(!result.calls.some(c => ['sysctl', 'modprobe'].includes(c[0])));
   });
 }
+
+for (const initial of ['cubic', 'bbr']) {
+  test(`built-in BBR is persisted from ${initial} without requiring modprobe`, () => {
+    const result = install('docker', { BBR: 'builtin', INITIAL_ALGORITHM: initial });
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.algorithm, 'bbr');
+    assert.equal(result.files[bbrSysctl].content, bbrSetting);
+    assert.ok(!result.calls.some(c => c[0] === 'modprobe'));
+    assert.equal(result.calls.some(c => c[1] === '-w'), initial !== 'bbr');
+  });
+}
+
+for (const env of [{ BBR: 'unsupported' }, { BBR: 'unregistered' }, { NO_SYSCTL: 1 },
+  { BBR: 'module', DENY_SYSCTL: 1 }, { BBR: 'module', IGNORE_SYSCTL: 1 }]) {
+  test(`unavailable BBR does not affect onboarding: ${JSON.stringify(env)}`, () => {
+    const result = install('compose', env);
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.algorithm, 'cubic');
+    assert.match(result.output, /跳过 BBR|BBR 生效检查或持久化失败/);
+    assert.equal(result.files[bbrSysctl], undefined);
+    assert.equal(result.files[bbrModule], undefined);
+    if (env.BBR !== 'module') assert.ok(!result.calls.some(c => c[1] === '-w'));
+  });
+}
+
+test('a conflicting sysctl file is preserved and BBR changes are rolled back', () => {
+  const result = install('binary', { BBR: 'module', CUSTOM_SYSCTL: 1 });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.algorithm, 'cubic');
+  assert.equal(result.files[bbrSysctl].content, '# administrator settings\n');
+  assert.equal(result.files[bbrModule], undefined);
+  assert.match(result.output, /持久化失败/);
+});
 
 test('missing Docker and Compose dependencies are installed automatically', () => {
   const result = install('compose', { MISSING_ENGINE: 1, MISSING_COMPOSE: 1 });

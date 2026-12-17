@@ -124,6 +124,12 @@
                     离线
                   </span>
                 </div>
+                <div class="mt-1 text-[11px] whitespace-nowrap text-slate-400" title="最近一次心跳上报的系统默认 TCP 拥塞控制算法">
+                  <span v-if="!node.tcp_congestion_control">BBR 未上报</span>
+                  <span v-else-if="node.status !== 'online'">上次 TCP · {{ node.tcp_congestion_control }}</span>
+                  <span v-else-if="node.tcp_congestion_control === 'bbr'" class="text-emerald-400">BBR 已开启</span>
+                  <span v-else>BBR 未开启 · {{ node.tcp_congestion_control }}</span>
+                </div>
               </td>
 
               <!-- 3. Inbound Slots Badges -->
@@ -447,6 +453,7 @@
           <p v-if="installError" role="alert" class="text-xs text-rose-400">{{ installError }}</p>
           <pre v-else class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-emerald-300 max-h-64 overflow-auto whitespace-pre-wrap leading-relaxed">{{ installCommand }}</pre>
           <p class="text-xs text-slate-500">支持 Linux amd64 / arm64。使用 root 或具备 sudo 权限的账号执行，自动安装依赖、设置开机启动并检查配置是否生效。</p>
+          <p class="text-xs text-slate-400">纳管成功后，脚本会在内核支持时开启并持久化宿主机 TCP BBR。不支持或权限不足时自动跳过。</p>
         </div>
 
         <div class="flex justify-end pt-2">

@@ -50,6 +50,7 @@ type SyncRequest struct {
 	CPUPercent           float64        `json:"cpu_percent"`
 	MemoryPercent        float64        `json:"memory_percent"`
 	UptimeSeconds        int64          `json:"uptime_seconds"`
+	TCPCongestionControl string         `json:"tcp_congestion_control,omitempty"`
 	AgentVersion         string         `json:"agent_version,omitempty"`
 	AppliedConfigVersion int            `json:"applied_config_version"`
 	AppliedConfigHash    string         `json:"applied_config_hash,omitempty"`
@@ -306,6 +307,7 @@ func syncWithMaster(cfg Config, currentVer int, stateStore *StateStore) int {
 		CPUPercent:           readCPUPercent(),
 		MemoryPercent:        readMemPercent(),
 		UptimeSeconds:        readSystemUptime(),
+		TCPCongestionControl: readTCPCongestionControl("/proc/sys/net/ipv4/tcp_congestion_control"),
 		AgentVersion:         Version,
 		AppliedConfigVersion: state.AppliedConfigVersion,
 		AppliedConfigHash:    state.AppliedConfigHash,
@@ -650,6 +652,15 @@ func readCPUPercent() float64 {
 		cpuUsage = 100
 	}
 	return cpuUsage
+}
+
+// Report the effective default in the node's network namespace on each heartbeat.
+func readTCPCongestionControl(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func readSystemUptime() int64 {

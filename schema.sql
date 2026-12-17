@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   cpu_percent REAL DEFAULT 0,
   memory_percent REAL DEFAULT 0,
   uptime_seconds INTEGER DEFAULT 0,
+  tcp_congestion_control TEXT,
   used_up_bytes INTEGER DEFAULT 0,
   used_down_bytes INTEGER DEFAULT 0,
   agent_version TEXT DEFAULT '',

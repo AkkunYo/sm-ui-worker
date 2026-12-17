@@ -48,6 +48,7 @@ export interface NodeRecord {
   token: string;
   status: string;
   agent_version?: string;
+  tcp_congestion_control?: string | null;
   cert_sha256?: string;
   used_up_bytes?: number;
   used_down_bytes?: number;

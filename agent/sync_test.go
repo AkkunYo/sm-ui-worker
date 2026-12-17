@@ -27,6 +27,29 @@ func stateFixture(t *testing.T) (string, *StateStore) {
 	}
 	return dir, store
 }
+func TestTCPCongestionControlReportsCurrentDefaultOrOmitsUnknown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tcp_congestion_control")
+	for _, value := range []string{"", "bbr", "cubic"} {
+		if value != "" {
+			if err := os.WriteFile(path, []byte(value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		payload, err := json.Marshal(SyncRequest{TCPCongestionControl: readTCPCongestionControl(path)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(payload, &body); err != nil {
+			t.Fatal(err)
+		}
+		got, present := body["tcp_congestion_control"]
+		if present != (value != "") || (present && got != value) {
+			t.Fatalf("unexpected TCP algorithm for %q: %v", value, got)
+		}
+	}
+}
+
 func TestSyncNeverAcknowledgesUnappliedVersion(t *testing.T) {
 	dir, store := stateFixture(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

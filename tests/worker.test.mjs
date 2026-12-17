@@ -177,6 +177,32 @@ test('agents still on 1.14.2-1 may send core_version; it is ignored and agent_ve
   assert.equal(node.agent_version, '1.14.2-1');
   assert.equal('core_version' in node, false);
 });
+test('node TCP defaults reflect the latest heartbeat without reloading the core', async () => {
+  const first = await (await sync({ tcp_congestion_control: 'bbr' })).json();
+  const reported = async () => {
+    const nodes = await (await request('/api/v1/nodes', undefined, 2, 'GET')).json();
+    return nodes[0].tcp_congestion_control;
+  };
+  assert.equal(await reported(), 'bbr');
+  for (const value of ['cubic', 'bbr', undefined, 'bbr cubic', ['bbr'], 'a'.repeat(16)]) {
+    const res = await sync({ tcp_congestion_control: value, applied_config_hash: first.config_hash });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).reload, false);
+    assert.equal(await reported(), ['cubic', 'bbr'].includes(value) ? value : null);
+  }
+});
+test('heartbeats keep working across migration 0010 and existing nodes start unknown', async () => {
+  await sql('ALTER TABLE nodes DROP COLUMN tcp_congestion_control');
+  try {
+    assert.equal((await sync({ tcp_congestion_control: 'bbr' })).status, 200);
+    assert.equal((await sync()).status, 200);
+  } finally {
+    await sql(readFileSync('migrations/0010_node_tcp_congestion_control.sql', 'utf8'));
+  }
+  assert.equal((await row('SELECT * FROM nodes WHERE id=1')).tcp_congestion_control, null);
+  assert.equal((await sync({ tcp_congestion_control: 'bbr' })).status, 200);
+  assert.equal((await row('SELECT * FROM nodes WHERE id=1')).tcp_congestion_control, 'bbr');
+});
 test('explicit format wins over User Agent and subscription credentials stay unchanged',async()=>{
   const res=await mf.dispatchFetch('https://test.local/sub/alice/sub-2?format=singbox',{headers:{'User-Agent':'Clash'}});
   assert.equal(res.status,200);

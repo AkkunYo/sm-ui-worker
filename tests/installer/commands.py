@@ -15,6 +15,10 @@ import tarfile
 FIXTURE = Path('/fixtures/commands.py')
 CONTAINER = Path('/tmp/container.json')
 CALLS = Path('/tmp/calls.jsonl')
+ALGORITHM = Path('/tmp/tcp_congestion_control')
+MODULE = Path('/tmp/tcp_bbr_loaded')
+BBR_SYSCTL = '/etc/sysctl.d/99-sm-node-bbr.conf'
+BBR_MODULE = '/etc/modules-load.d/sm-node-bbr.conf'
 VERSION = '1.14.3-2'
 TOKEN = 'test-node-token'
 MASTER = 'https://panel.example.com'
@@ -125,9 +129,33 @@ def systemctl(args):
     return 0
 
 
+def sysctl(args):
+    if os.getenv('NO_SYSCTL'):
+        return 1
+    key = 'net.ipv4.tcp_congestion_control'
+    if args == ['-n', key]:
+        print(ALGORITHM.read_text())
+    elif args == ['-n', 'net.ipv4.tcp_available_congestion_control']:
+        available = os.getenv('BBR') == 'builtin' or MODULE.exists()
+        print('reno cubic bbr' if available else 'reno cubic bbr2')
+    elif args[0] == '-w':
+        assert args[1] in [key + '=bbr', key + '=cubic']
+        if os.getenv('DENY_SYSCTL'):
+            return 1
+        if not os.getenv('IGNORE_SYSCTL'):
+            ALGORITHM.write_text(args[1].split('=')[1])
+    else:
+        raise AssertionError(args)
+    return 0
+
+
 def run():
     CALLS.touch()
-    for name in ['curl', 'systemctl', 'pgrep', 'sleep', 'apt-get', 'docker']:
+    ALGORITHM.write_text(os.getenv('INITIAL_ALGORITHM', 'cubic'))
+    if os.getenv('CUSTOM_SYSCTL'):
+        Path(BBR_SYSCTL).parent.mkdir(parents=True, exist_ok=True)
+        Path(BBR_SYSCTL).write_text('# administrator settings\n')
+    for name in ['curl', 'systemctl', 'pgrep', 'sleep', 'apt-get', 'docker', 'sysctl', 'modprobe']:
         target = Path('/usr/local/bin') / name
         if name == 'docker' and os.getenv('MISSING_ENGINE'):
             continue
@@ -154,11 +182,13 @@ def run():
     outcomes = []
     for _ in range(int(os.getenv('REPEATS', '1'))):
         outcomes.append(subprocess.run(['sh', '/installer.sh', *args]).returncode)
-    paths = ['/etc/sm-node.env', '/etc/systemd/system/sm-node.service', '/opt/sm-node/node.env', '/opt/sm-node/compose.yaml']
+    paths = ['/etc/sm-node.env', '/etc/systemd/system/sm-node.service', '/opt/sm-node/node.env', '/opt/sm-node/compose.yaml',
+             BBR_SYSCTL, BBR_MODULE]
     files = {path: {'mode': oct(Path(path).stat().st_mode & 0o777), 'content': Path(path).read_text()}
              for path in paths if Path(path).exists()}
     calls = [json.loads(line) for line in CALLS.read_text().splitlines()]
     print('RESULT=' + json.dumps({'outcomes': outcomes, 'files': files, 'calls': calls,
+                                'algorithm': ALGORITHM.read_text(),
                                 'container': json.loads(CONTAINER.read_text()) if CONTAINER.exists() else None}))
     return outcomes[-1]
 
@@ -178,6 +208,13 @@ if name == 'docker':
     sys.exit(docker(args))
 if name == 'systemctl':
     sys.exit(systemctl(args))
+if name == 'sysctl':
+    sys.exit(sysctl(args))
+if name == 'modprobe':
+    assert args == ['tcp_bbr']
+    if os.getenv('BBR') == 'module':
+        MODULE.touch()
+    sys.exit(0 if os.getenv('BBR') in ('module', 'unregistered') else 1)
 if name == 'apt-get' and 'docker.io' in args:
     Path('/usr/local/bin/docker').symlink_to(FIXTURE)
 if name == 'pgrep':

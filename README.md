@@ -85,6 +85,18 @@ D1_DATABASE_ID=<你的 database_id> npm run deploy
 
 脚本支持 Linux amd64/arm64，自动补齐下载工具及运行依赖。Docker/Compose 模式自动安装引擎和插件，二进制模式需要运行中的 systemd，由脚本创建服务。二进制和 Compose 插件下载后验证 SHA256。启动后等待 sing-box 应用总控配置，失败会返回非零退出码。
 
+### 自动开启 TCP BBR
+
+三种方式都在纳管成功后检查宿主机内核。若可用算法中没有 `bbr`，脚本会尝试加载 `tcp_bbr` 并重新检查。内核不支持或权限不足时跳过，不影响节点接入。无需固定 Ubuntu 版本。
+
+脚本仅调整宿主机的默认 TCP 拥塞控制算法，保留原有队列调度设置。新建的 TCP 连接可使用 BBR，Hysteria 2 的 UDP 拥塞控制保持不变。脚本回读确认生效后写入 `/etc/sysctl.d/99-sm-node-bbr.conf`，模块化内核另写入 `/etc/modules-load.d/sm-node-bbr.conf`。遇到同名文件内容冲突时保留原文件，持久化失败时尝试恢复原算法。
+
+在总控「节点主机 → 出口地址 / 延迟」下方查看最近一次心跳上报的 TCP 状态。在线节点显示「BBR 已开启」或「BBR 未开启」及当前算法，离线或停用节点显示上次上报值。旧版 sm-node 或无法读取内核设置时显示「BBR 未上报」。可在 VPS 执行 `sysctl -n net.ipv4.tcp_congestion_control` 核对当前值。
+
+已有总控升级时先应用 D1 迁移 `0010_node_tcp_congestion_control.sql`，再部署总控和支持上报的 sm-node。仅升级节点程序不会修改宿主机 TCP 设置。
+
+### 部署与维护
+
 | 部署方式 | 持久化数据 | 管理方式 |
 | --- | --- | --- |
 | Docker | `/opt/sm-node/data` | `docker logs --tail 100 sm-node` |
@@ -101,7 +113,7 @@ D1_DATABASE_ID=<你的 database_id> npm run deploy
 sh install.sh --mode compose \
   --master-url 'https://smui.example.com' \
   --token '<节点凭据>' \
-  --version '1.14.3-2'
+  --version '1.14.3-3'
 ```
 
 旧的 `MASTER_URL=... NODE_TOKEN=... bash install.sh` 用法继续支持，默认采用二进制方式。通过 `SM_NODE_VERSION` 固定版本，省略时解析 GitHub 最新 release。

@@ -139,6 +139,10 @@ syncRoute.post('/api/v2/node/sync', async (c) => {
   const appliedHash = typeof body.applied_config_hash === 'string' ? body.applied_config_hash.trim().slice(0, 128) : '';
   const applyError = typeof body.apply_error === 'string' ? body.apply_error.slice(0, 1000) : '';
   const certSha256 = normalizeCertSha256(body.cert_sha256);
+  // SELECT * also works before migration 0010. Keep heartbeats working during rollout.
+  const hasTCPColumn = 'tcp_congestion_control' in node;
+  const algorithm = typeof body.tcp_congestion_control === 'string' && /^[a-z0-9_-]{1,15}$/.test(body.tcp_congestion_control)
+    ? body.tcp_congestion_control : null;
 
   await c.env.DB.prepare(`
     UPDATE nodes SET
@@ -147,6 +151,7 @@ syncRoute.post('/api/v2/node/sync', async (c) => {
       cert_sha256 = CASE WHEN ? <> '' THEN ? ELSE cert_sha256 END,
       last_heartbeat_at = ?, rtt_ms = ?, cpu_percent = ?, memory_percent = ?, uptime_seconds = ?,
       agent_version = ?,
+      ${hasTCPColumn ? 'tcp_congestion_control = ?,' : ''}
       updated_at = datetime('now')
     WHERE id = ?
   `).bind(
@@ -160,6 +165,7 @@ syncRoute.post('/api/v2/node/sync', async (c) => {
     Number.isFinite(Number(body.memory_percent)) ? Number(body.memory_percent) : 0,
     Number.isFinite(Number(body.uptime_seconds)) ? Number(body.uptime_seconds) : 0,
     typeof body.agent_version === 'string' ? body.agent_version.slice(0, 64) : '',
+    ...(hasTCPColumn ? [algorithm] : []),
     node.id
   ).run();
 

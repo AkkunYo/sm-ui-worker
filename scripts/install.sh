@@ -9,9 +9,10 @@ info() { printf '[sm-node] %s\n' "$*"; }
 
 usage() {
   cat <<'HELP'
-用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-2
+用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-3
 
 自动检测 Linux amd64/arm64、安装依赖、设置自启动并等待节点配置生效。
+纳管成功后，内核支持时自动开启并持久化宿主机 TCP BBR，否则跳过。
 Docker/Compose 数据目录为 /opt/sm-node/data，二进制沿用 /var/lib/sm-ui。
 重复执行相同命令可恢复未完成的安装。已有不同凭据、版本或部署方式时退出。
 兼容 MASTER_URL、NODE_TOKEN、SM_NODE_VERSION 环境变量，默认 binary 模式。
@@ -201,6 +202,71 @@ core_running() {
   fi
 }
 
+bbr_available() {
+  sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null |
+    grep -Eq '(^|[[:space:]])bbr([[:space:]]|$)'
+}
+
+# Publish complete drop-ins without replacing local edits or following symlinks.
+ensure_bbr_file() (
+  target=$1
+  [ ! -L "$target" ] || return 1
+  if [ -e "$target" ]; then
+    [ -f "$target" ] && printf '%s\n' "$2" | cmp -s - "$target"
+    return
+  fi
+  [ -d "${target%/*}" ] || mkdir -m 0755 "${target%/*}" || return 1
+  tmp=$(mktemp "$target.XXXXXX") || return 1
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s\n' "$2" > "$tmp" && chmod 0644 "$tmp" && ln -T "$tmp" "$target"
+)
+
+persist_bbr() {
+  modules=/etc/modules-load.d/sm-node-bbr.conf
+  added_module=false
+  if [ "$modular" = true ]; then
+    if [ ! -e "$modules" ]; then added_module=true; fi
+    ensure_bbr_file "$modules" tcp_bbr || return 1
+  fi
+  if ! ensure_bbr_file /etc/sysctl.d/99-sm-node-bbr.conf "$key = bbr"; then
+    if [ "$added_module" = true ]; then rm -f "$modules"; fi
+    return 1
+  fi
+}
+
+configure_bbr() (
+  key=net.ipv4.tcp_congestion_control
+  previous=$(sysctl -n "$key" 2>/dev/null) || previous=''
+  if [ -z "$previous" ]; then
+    info '无法读取 TCP 拥塞控制算法，跳过 BBR。'
+    return
+  fi
+  modular=false
+  if [ "$previous" != bbr ] && ! bbr_available; then
+    # Some kernels only list BBR after its module has been loaded.
+    modprobe tcp_bbr >/dev/null 2>&1 || true
+    if ! bbr_available; then
+      info '内核未提供可用的 tcp_bbr，跳过 BBR。'
+      return
+    fi
+    modular=true
+  elif [ -f /sys/module/tcp_bbr/initstate ]; then
+    modular=true
+  fi
+  if [ "$previous" != bbr ] && ! sysctl -w "$key=bbr" >/dev/null 2>&1; then
+    info '无法设置 TCP 拥塞控制算法，跳过 BBR。'
+    return
+  fi
+  if [ "$(sysctl -n "$key" 2>/dev/null)" = bbr ] && persist_bbr; then
+    info 'TCP BBR 已开启并写入开机配置。'
+    return
+  fi
+  info 'BBR 生效检查或持久化失败，保留原有配置。'
+  if [ "$previous" != bbr ]; then
+    sysctl -w "$key=$previous" >/dev/null 2>&1 || info "恢复 TCP 算法 $previous 失败，请检查 $key。"
+  fi
+)
+
 wait_for_config() {
   info '等待节点接入并应用总控配置（最多 90 秒）...'
   attempt=0
@@ -209,6 +275,7 @@ wait_for_config() {
       .desired_state == "active" and .applied_config_version > 0
       and (.applied_config_hash | length > 0) and ((.last_apply_error // "") == "")
     ' "$data_dir/agent-state.json" >/dev/null 2>&1; then
+      configure_bbr || info 'BBR 配置未完成，继续纳管。'
       info "安装完成，sm-node $version 已启动，sing-box 已应用总控配置。"
       info "数据目录 $data_dir"
       if [ "$mode" = binary ]; then
@@ -253,7 +320,7 @@ main() {
   case "$token" in ''|*[!a-zA-Z0-9_-]*) fail '缺少或无效的 NODE_TOKEN / --token。' ;; esac
   version=${version#v}
   if [ -n "$version" ]; then
-    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-2（可带 v 前缀）。'
+    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-3（可带 v 前缀）。'
   fi
   [ "$(uname -s)" = Linux ] || fail '安装脚本仅支持 Linux。'
   case "$(uname -m)" in

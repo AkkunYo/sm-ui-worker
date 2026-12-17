@@ -306,6 +306,22 @@ test('sidebar shows the controller version and each host shows its single agent 
   await expect(page.locator('main')).not.toContainText('node:v')
 })
 
+test('host BBR status distinguishes live, missing and stale TCP defaults', async ({ page }) => {
+  await mockAPI(page, { nodeList: [
+    node({ id: 1, name: 'Enabled', tcp_congestion_control: 'bbr' }),
+    node({ id: 2, name: 'Disabled', tcp_congestion_control: 'cubic' }),
+    node({ id: 3, name: 'Legacy' }),
+    node({ id: 4, name: 'Stale', status: 'offline', tcp_congestion_control: 'bbr' })
+  ] })
+  await page.goto('/#/nodes')
+  const host = name => page.getByRole('row').filter({ hasText: name })
+  await expect(host('Enabled')).toContainText('BBR 已开启')
+  await expect(host('Disabled')).toContainText('BBR 未开启 · cubic')
+  await expect(host('Legacy')).toContainText('BBR 未上报')
+  await expect(host('Stale')).toContainText('上次 TCP · bbr')
+  await expect(host('Stale')).not.toContainText('已开启')
+})
+
 test('host forms attach master templates through the multi-select and send template_ids', async ({ page }) => {
   await mockAPI(page)
   const writes = []
@@ -346,6 +362,7 @@ test('host forms attach master templates through the multi-select and send templ
   await addForm.getByText('VLESS', { exact: true }).first().click()
   await page.getByRole('button', { name: '生成一键纳管指令' }).click()
   await expect(page.getByRole('heading', { name: '主机专属部署指令' })).toBeVisible()
+  await expect(page.getByText(/内核支持时开启并持久化宿主机 TCP BBR/)).toBeVisible()
 
   await expect(page.locator('pre')).toContainText("--token 'node-token-3'")
   await expect(page.locator('pre')).toContainText("--mode 'docker'")
