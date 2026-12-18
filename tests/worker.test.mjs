@@ -83,6 +83,24 @@ test('multiple traffic batches are settled atomically and all IDs returned in ac
   assert.equal((await row('SELECT used_up_bytes FROM users WHERE id=2')).used_up_bytes, 75);
   assert.equal((await row('SELECT used_down_bytes FROM nodes WHERE id=1')).used_down_bytes, 75);
 });
+test('only scheduled cleanup removes expired traffic receipts in bounded batches', async () => {
+  await sql(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<501)
+    INSERT INTO traffic_receipts(node_id,batch_id,received_at)
+    SELECT 1, 'expired-' || i, datetime('now','-4 days') FROM seq`);
+  const payload = {traffic_batch_id:'recent',traffic_deltas:[{username:'alice',uplink:10,downlink:20}]};
+  assert.equal((await sync(payload)).status, 200);
+  const total = async () => (await row('SELECT count(*) AS n FROM traffic_receipts')).n;
+  assert.equal(await total(), 502);
+  const worker = await mf.getWorker();
+  for (const expected of [2, 1, 1]) {
+    const result = await worker.scheduled({cron:'*/15 * * * *'});
+    assert.equal(result.outcome, 'ok');
+    assert.equal(await total(), expected);
+  }
+  assert.equal((await sync(payload)).status, 200);
+  assert.equal((await row('SELECT used_up_bytes FROM users WHERE id=2')).used_up_bytes, 10);
+  assert.equal((await row('SELECT used_down_bytes FROM nodes WHERE id=1')).used_down_bytes, 20);
+});
 test('traffic distribution excludes revoked nodes for admins and tenants but keeps disabled nodes', async () => {
   await sql("INSERT INTO nodes(id,owner_id,name,server_ip,token,status,desired_state,used_up_bytes,used_down_bytes) VALUES(2,2,'disabled-node','192.0.2.2','node-2','disabled','disabled',30,40)");
   await sql("INSERT INTO nodes(id,owner_id,name,server_ip,token,status,desired_state,used_up_bytes,used_down_bytes) VALUES(3,2,'deleted-node#revoked#12345678','','node-3','disabled','revoked',50,60)");

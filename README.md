@@ -21,7 +21,13 @@
 2. **通信协议 (方案 A: HTTP Pull)**：各 VPS 节点作为 Worker Node，默认每 30 秒向 Cloudflare Worker 发起一次轻量 HTTP 同步汇报负载（CPU/RAM/Uptime）。只有该节点自身配置变化时才下发新配置：Node 先停止旧核心、启动新配置并做约 3 秒健康检查，失败则恢复上一份正常配置，整个过程约 3~8 秒。**无需 WebSocket 挂载，完全跑在免费 Worker 额度内。**
 3. **单端口协议模板**：1 个主模板 = 1 种协议 = 1 个端口，端口与参数只由管理员在主模板中修改，主机只能勾选挂载。默认模板 **VLESS-Reality (TCP)** 与 **Hysteria 2 (UDP)** 共用端口 2096，另可选 TUIC v5、Trojan Reality、AnyTLS。
 4. **全客户端自适应订阅**：`/sub/:username/:token` 或 `/sub/:token` 走 Cloudflare Anycast 全球 CDN 边缘缓存，自动嗅探或显式分发 Mihomo/Clash YAML、Sing-box JSON 及 Base64 URI。
-5. **租户级安全隔离**：每个租户独立拥有 X25519 密钥对，私钥仅下发给所属节点；流量收据幂等原子记账。
+5. **租户级安全隔离**：每个租户独立拥有 X25519 密钥对，私钥仅下发给所属节点。流量按批次去重记账。
+
+### 流量统计与 D1 用量
+
+从 `1.14.3-5` 开始，节点默认每 30 秒采集流量并保存到本地 `agent-state.json`，每 3 分钟将有流量的记录合并上报。状态、BBR 和配置仍每 30 秒同步一次。流量统计和额度判断通常会延迟约 3 分钟，断网时延迟会增加。节点重启后继续处理未结算的流量，未收到确认的批次沿用原编号重试。
+
+总控通过 Cloudflare Cron Triggers 每 15 分钟清理一次超过 3 天的流量凭证，每次最多删除 500 条，保留累计流量。使用仓库中的 Wrangler 配置部署即可启用。此版本无需新增数据库迁移，旧节点需升级后才能合并上报。
 
 ---
 
@@ -113,7 +119,7 @@ D1_DATABASE_ID=<你的 database_id> npm run deploy
 sh install.sh --mode compose \
   --master-url 'https://smui.example.com' \
   --token '<节点凭据>' \
-  --version '1.14.3-4'
+  --version '1.14.3-5'
 ```
 
 旧的 `MASTER_URL=... NODE_TOKEN=... bash install.sh` 用法继续支持，默认采用二进制方式。通过 `SM_NODE_VERSION` 固定版本，省略时解析 GitHub 最新 release。

@@ -9,7 +9,7 @@ info() { printf '[sm-node] %s\n' "$*"; }
 
 usage() {
   cat <<'HELP'
-用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-4
+用法: sh install.sh --mode docker|compose|binary --master-url https://panel.example.com --token TOKEN --version 1.14.3-5
 
 自动检测 Linux amd64/arm64、安装依赖、设置自启动并等待节点配置生效。
 纳管成功后，内核支持时自动开启并持久化宿主机 TCP BBR，否则跳过。
@@ -324,7 +324,7 @@ main() {
   case "$token" in ''|*[!a-zA-Z0-9_-]*) fail '缺少或无效的 NODE_TOKEN / --token。' ;; esac
   version=${version#v}
   if [ -n "$version" ]; then
-    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-4（可带 v 前缀）。'
+    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || fail '版本格式应为 1.14.3-5（可带 v 前缀）。'
   fi
   [ "$(uname -s)" = Linux ] || fail '安装脚本仅支持 Linux。'
   case "$(uname -m)" in

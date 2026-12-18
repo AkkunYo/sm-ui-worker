@@ -21,6 +21,7 @@ type TrafficBatch struct {
 type AgentState struct {
 	DesiredState         string         `json:"desired_state"`
 	PendingTraffic       []TrafficBatch `json:"pending_traffic"`
+	TrafficWindow        *TrafficWindow `json:"traffic_window,omitempty"`
 	AppliedConfigVersion int            `json:"applied_config_version"`
 	AppliedConfigHash    string         `json:"applied_config_hash"`
 	LastApplyError       string         `json:"last_apply_error,omitempty"`
@@ -33,6 +34,8 @@ type AgentState struct {
 type StateStore struct {
 	path string
 	mu   sync.Mutex
+	// QueryStats resets counters on read. Retain samples if a disk write fails.
+	unsavedTraffic []TrafficDelta
 }
 
 func NewStateStore(path string) *StateStore {

@@ -111,11 +111,6 @@ async function settleTraffic(db: D1Database, node: SyncNode, owner: UserRecord |
     await db.batch(dbStatements);
   }
 
-  // Opportunistic cleanup of stale receipts older than 3 days (non-blocking)
-  db.prepare("DELETE FROM traffic_receipts WHERE received_at < datetime('now', '-3 days')")
-    .run()
-    .catch(() => {});
-
   return acceptedIds;
 }
 

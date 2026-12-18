@@ -49,4 +49,17 @@ app.get('*', async (c) => {
   return c.text('SM-UI Cloudflare Worker Master API is Running');
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller, env) {
+    // Keep the existing three-day replay window. Bound the work even after
+    // missed runs and use the received_at index to drain oldest receipts first.
+    await env.DB.prepare(`
+      DELETE FROM traffic_receipts WHERE rowid IN (
+        SELECT rowid FROM traffic_receipts
+        WHERE received_at < datetime('now', '-3 days')
+        ORDER BY received_at LIMIT 500
+      )
+    `).run();
+  }
+} satisfies ExportedHandler<AppBindings>;

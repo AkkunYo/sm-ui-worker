@@ -230,6 +230,11 @@ func main() {
 		select {
 		case <-stopChan:
 			log.Printf("Received termination signal, stopping sing-box...")
+			if coreRunning() {
+				if err := stateStore.RecordTraffic(time.Now(), queryTrafficDeltas()); err != nil {
+					log.Printf("[Traffic] Cannot persist final sample: %v", err)
+				}
+			}
 			stopSingBox()
 			log.Printf("Agent stopped.")
 			return
@@ -268,18 +273,8 @@ func syncWithMaster(cfg Config, currentVer int, stateStore *StateStore) int {
 		procMu.Unlock()
 	}
 
-	freshDeltas := queryTrafficDeltas()
-	if len(freshDeltas) > 0 {
-		log.Printf("[Traffic] Captured deltas for %d users from sing-box", len(freshDeltas))
-		batchID, idErr := newBatchID()
-		if idErr != nil {
-			log.Printf("[Traffic] Cannot create batch ID: %v", idErr)
-		} else if err := stateStore.Update(func(s *AgentState) error {
-			s.PendingTraffic = append(s.PendingTraffic, TrafficBatch{ID: batchID, Deltas: freshDeltas})
-			return nil
-		}); err != nil {
-			log.Printf("[Traffic] Cannot persist batch: %v", err)
-		}
+	if err := stateStore.RecordTraffic(time.Now(), queryTrafficDeltas()); err != nil {
+		log.Printf("[Traffic] Cannot persist sample, will retry: %v", err)
 	}
 	state, err = stateStore.Load()
 	if err != nil {
